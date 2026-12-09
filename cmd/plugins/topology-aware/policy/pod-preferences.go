@@ -285,28 +285,22 @@ func cpuClassPreference(ctr cache.Container) (string, bool, error) {
 	class, scope, ok := ctr.QueryEffectiveAnnotation(keyCpuClass)
 	qos := ctr.GetQOSClass()
 
-	// CPU class annotations are valid for Guaranteed QoS class containers with
-	// exclusive CPU allocation. If unannotated, such containers get assigned to
-	// the default exclusive CPU class (if it is set). Exclusive CPU allocation
-	// is checked elsewhere, so for Guaranteed QoS class we also return whether
-	// the preference is from a container-scoped annotation.
-	//
-	// Non-Guaranteed QoS class containers are not allowed to get assigned to
-	// any class. We only flag as error container-scoped annotations for such
-	// containers to allow setting pod-wide defaults with container-specific
-	// exceptions.
+	// CPU class annotations are valid for Guaranteed and Burstable QoS classes.
+	// For a Guaranteed QoS class with exclusive CPU allocation the class will
+	// be applied to the exclusive CPUs. For shared CPU allocations it will be
+	// applied to the shared pool's CPUs, if the class ends up being the winning
+	// class for the pool (and the pool's CPUs).
 
-	if !ok {
+	switch {
+	case !ok:
 		if qos == corev1.PodQOSGuaranteed {
 			return opt.DefaultExclusiveCpuClass, false, nil
 		}
-	} else {
-		if qos == corev1.PodQOSGuaranteed {
-			return class, scope == cache.ContainerScopedAnnotation, nil
-		}
+	case qos == corev1.PodQOSGuaranteed || qos == corev1.PodQOSBurstable:
+		return class, scope == cache.ContainerScopedAnnotation, nil
+	case qos == corev1.PodQOSBestEffort:
 		if scope == cache.ContainerScopedAnnotation {
-			return "", false, fmt.Errorf("CPU class (%q) invalid for non-Guaranteed QoS class (%v)",
-				class, qos)
+			return "", false, fmt.Errorf("CPU class (%q) invalid for BestEffort QoS class", class)
 		}
 	}
 

@@ -24,6 +24,7 @@ import (
 	"github.com/containers/nri-plugins/pkg/sysfs"
 	"github.com/containers/nri-plugins/pkg/topology"
 	"github.com/containers/nri-plugins/pkg/utils/cpuset"
+	v1 "k8s.io/api/core/v1"
 
 	cfgapi "github.com/containers/nri-plugins/pkg/apis/config/v1alpha1/resmgr/policy/topologyaware"
 	"github.com/containers/nri-plugins/pkg/cpuallocator"
@@ -816,6 +817,7 @@ func prettyMem(value int64) string {
 // newRequest creates a new request for the given container.
 func (p *policy) newRequest(container cache.Container, types libmem.TypeMask) (Request, error) {
 	pod, _ := container.GetPod()
+	qos := container.GetQOSClass()
 	full, fraction, cpuLimit, isolate, cpuType, prio := cpuAllocationPreferences(pod, container)
 	req, lim, mtype := memoryAllocationPreference(pod, container)
 
@@ -836,8 +838,10 @@ func (p *policy) newRequest(container cache.Container, types libmem.TypeMask) (R
 	switch {
 	case err != nil:
 		return nil, fmt.Errorf("failed to resolve CPU class: %w", err)
-	case full == 0 && isCtrScoped && cpuClass != "":
-		return nil, fmt.Errorf("CPU class (%q) invalid without exclusive CPUs", cpuClass)
+	case cpuClass == "" && !isCtrScoped:
+		if qos == v1.PodQOSGuaranteed && full > 0 {
+			cpuClass = opt.DefaultExclusiveCpuClass
+		}
 	}
 
 	log.Debugf("%s: CPU preferences: cpuType=%s, cpuClass=%s, full=%v, fraction=%v, isolate=%v, prio=%v",
