@@ -16,8 +16,11 @@ package topologyaware
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/containers/nri-plugins/pkg/resmgr/cache"
+	"github.com/containers/nri-plugins/pkg/resmgr/cpuclass"
 	"github.com/containers/nri-plugins/pkg/utils/cpuset"
 )
 
@@ -69,6 +72,36 @@ func (p *policy) resetCpuClass(subject string, cpus cpuset.CPUSet) {
 	if err := p.cpuClasses.UseClass(opt.SharedPoolCpuClass, cpus); err != nil {
 		log.Errorf("%s: failed to reset CPU class for %s: %v", subject, cpus, err)
 	}
+}
+
+func (p *policy) updatePoolCpuClass(subject string, pool Node) error {
+	if p.cpuClasses == nil {
+		return nil
+	}
+
+	classes := p.collectPoolClasses(pool)
+	cpus := pool.FreeSupply().SharableCPUs()
+
+	return p.cpuClasses.UsePoolClass(pool.Name(), cpus, classes, cpuclass.HigherFreqClass)
+}
+
+func (p *policy) collectPoolClasses(pool Node) []string {
+	classes := map[string]struct{}{}
+	for _, g := range p.allocations.grants {
+		if g.GetCPUNode() != pool || g.CPUClass() == "" {
+			continue
+		}
+		if g.ExclusiveCPUs().Size() > 0 || g.CPUPortion() == 0 {
+			continue
+		}
+		classes[g.CPUClass()] = struct{}{}
+	}
+
+	if len(classes) == 0 && opt.SharedPoolCpuClass != "" {
+		return []string{opt.SharedPoolCpuClass}
+	}
+
+	return slices.Collect(maps.Keys(classes))
 }
 
 func (p *policy) commitCpuClasses(subject string) {

@@ -717,6 +717,8 @@ func (p *policy) updateSharedAllocations(grant *Grant) {
 	defer p.publishDRADevices()
 
 	if grant != nil {
+		defer p.updatePoolCpuClass((*grant).GetContainer().PrettyName(), (*grant).GetCPUNode())
+
 		log.Infof("* updating shared allocations affected by %s", (*grant).String())
 		if (*grant).CPUType() == cpuReserved {
 			log.Infof("  this grant uses reserved CPUs, does not affect shared allocations")
@@ -770,6 +772,12 @@ func (p *policy) updateSharedAllocations(grant *Grant) {
 					fmt.Sprintf("  => updating %s with exclusive+shared CPUs of %s: %s+%s%s...",
 						other, other.GetCPUNode().Name(), exclusive.String(), shared.String(), withClaimed))
 			}
+		}
+	}
+
+	if grant == nil {
+		for _, pool := range p.pools {
+			p.updatePoolCpuClass("reallocate", pool)
 		}
 	}
 }
