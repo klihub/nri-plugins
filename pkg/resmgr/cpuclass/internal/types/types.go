@@ -60,6 +60,42 @@ func (c ClassDef) Equal(other ClassDef) bool {
 	return true
 }
 
+// CompareClassFn is a function to compare two CPU classes by some criteria
+// for sorting.
+type CompareClassFn func(c1, c2 *ClassDef) int
+
+// HigherFreqClass compares two given classes by frequency. The class
+// with less limiting frequencies (higher max, min, uncore max, or uncore
+// min) is considered to have higher frequency.
+func HigherFreqClass(c1, c2 *ClassDef) int {
+	switch {
+	case c1 == nil && c2 != nil:
+		return -1
+	case c1 != nil && c2 == nil:
+		return 1
+	case c1 == nil:
+		return 0
+	case c1.MaxFreq > c2.MaxFreq:
+		return -1
+	case c2.MaxFreq > c1.MaxFreq:
+		return 1
+	case c1.MinFreq > c2.MinFreq:
+		return -1
+	case c2.MinFreq > c1.MinFreq:
+		return 1
+	case c1.UncoreMaxFreq > c2.UncoreMaxFreq:
+		return -1
+	case c2.UncoreMaxFreq > c1.UncoreMaxFreq:
+		return 1
+	case c1.UncoreMinFreq > c2.UncoreMinFreq:
+		return -1
+	case c2.UncoreMinFreq > c1.UncoreMinFreq:
+		return 1
+	}
+
+	return 0
+}
+
 // AllocationIntent describes an upcoming CPU allocation for which
 // the caller wants placement preferences. Lives here so internal
 // helpers (e.g. pct) can implement Hints without depending on the

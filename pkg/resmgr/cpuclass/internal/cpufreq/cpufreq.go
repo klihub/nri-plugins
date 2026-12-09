@@ -22,6 +22,7 @@ package cpufreq
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	policyapi "github.com/containers/nri-plugins/pkg/apis/config/v1alpha1/resmgr/policy"
 	logger "github.com/containers/nri-plugins/pkg/log"
@@ -62,6 +63,9 @@ type Allocator struct {
 	// had any active CPUs in domain d the last time
 	// recalculateTurbo(d) ran. -1 forces the first recalculation.
 	winnerPrio map[domainID]int
+
+	// poolClasses assigns named shared pools of CPUs to classes.
+	poolClasses *poolClasses
 }
 
 // domainID identifies one turbo arbitration domain.
@@ -73,6 +77,19 @@ const (
 	turboDomainPackage = "package"
 	turboDomainSystem  = "system"
 )
+
+type poolClasses struct {
+	pools   map[string]*poolClass
+	classes map[int]string
+}
+
+type poolClass struct {
+	name  string
+	cpus  cpuset.CPUSet
+	class string
+}
+
+type CompareClassFn = types.CompareClassFn
 
 // New returns an Allocator that publishes class definitions and
 // per-CPU assignments to sink. The constructor does not push any
@@ -89,6 +106,10 @@ func New(sys sysfs.System, sink Sink) (*Allocator, error) {
 		sink:       sink,
 		activeCpus: map[domainID]map[string]cpuset.CPUSet{},
 		winnerPrio: map[domainID]int{},
+		poolClasses: &poolClasses{
+			pools:   map[string]*poolClass{},
+			classes: map[int]string{},
+		},
 	}
 	a.discoverPlatformInfo()
 	return a, nil
@@ -114,6 +135,10 @@ func (a *Allocator) Configure(classes []*policyapi.CPUClass, turboDomain string,
 	a.buildCpuDomains()
 	a.activeCpus = map[domainID]map[string]cpuset.CPUSet{}
 	a.winnerPrio = map[domainID]int{}
+	a.poolClasses = &poolClasses{
+		pools:   map[string]*poolClass{},
+		classes: map[int]string{},
+	}
 	a.pushInitialClassDefinitions()
 	return nil
 }
@@ -168,6 +193,83 @@ func (a *Allocator) UseClass(className string, cpus cpuset.CPUSet) error {
 		a.sink.AssignCPUs(syn, dc.UnsortedList())
 	}
 	return nil
+}
+
+// UsePoolClass picks a class for a shared pool of CPUs and assigns the
+// pool CPUs to the selected class.
+func (a *Allocator) UsePoolClass(name string, cpus cpuset.CPUSet, classes []string, cmp CompareClassFn) (string, error) {
+	if len(classes) == 0 {
+		log.Debugf("removing any assigned class for pool %q", name)
+		delete(a.poolClasses.pools, name)
+		return "", nil
+	}
+
+	defs := map[string]*types.ClassDef{}
+
+	resolveClass := func(n string) *types.ClassDef {
+		def, ok := defs[n]
+		if ok {
+			return def
+		}
+		def = a.classDefFromName(n, a.turboInfo, 0)
+		if def != nil {
+			defs[n] = def
+		}
+		return def
+	}
+
+	slices.SortFunc(classes, func(n1, n2 string) int {
+		def1, def2 := resolveClass(n1), resolveClass(n2)
+		if def1 == nil {
+			return 1
+		}
+		if def2 == nil {
+			return -1
+		}
+		return cmp(def1, def2)
+	})
+
+	winning := classes[0]
+	winningDef := resolveClass(winning)
+	if winningDef == nil {
+		return "", fmt.Errorf("cannot use any unknown/undefined class (%q) for pool %s (%s)",
+			strings.Join(classes, ","), name, cpus.String())
+	}
+
+	a.poolClasses.pools[name] = &poolClass{
+		name:  name,
+		cpus:  cpus,
+		class: winning,
+	}
+
+	for _, cpu := range cpus.UnsortedList() {
+		cpuc, ok := a.poolClasses.classes[cpu]
+		if !ok {
+			a.poolClasses.classes[cpu] = winning
+			continue
+		}
+
+		if cpuc == winning {
+			continue
+		}
+
+		cpucDef := resolveClass(cpuc)
+		if cpucDef == nil {
+			return "", fmt.Errorf("unknown/undefined class (%q) for pool %s (%s)",
+				cpuc, name, cpus.String())
+		}
+
+		switch cmp(winningDef, cpucDef) {
+		case -1:
+			a.poolClasses.classes[cpu] = winning
+			a.sink.AssignCPUs(a.syntheticName(winning, a.cpuDomain[cpu]), []int{cpu})
+		case 1:
+			a.poolClasses.classes[cpu] = cpuc
+			a.sink.AssignCPUs(a.syntheticName(cpuc, a.cpuDomain[cpu]), []int{cpu})
+		}
+	}
+
+	return winning, nil
 }
 
 // removeCpusFromAllClasses removes the given CPUs from every active
@@ -305,6 +407,17 @@ func (a *Allocator) recalculateTurbo(d domainID) {
 			newPrio == 0 || cc.TurboPriority >= newPrio,
 			def.MinFreq, def.MaxFreq)
 	}
+}
+
+// classDefFromName converts a user-facing CPUClass to a resolved ClassDef
+// pointer using classDefFromCPUClass. For unknown classes it returns nil.
+func (a *Allocator) classDefFromName(name string, info *platformTurboInfo, effectiveTurboKHz uint) *types.ClassDef {
+	cc, ok := a.classByName[name]
+	if !ok {
+		return nil
+	}
+	def := classDefFromCPUClass(cc, info, effectiveTurboKHz)
+	return &def
 }
 
 // classDefFromCPUClass converts a user-facing CPUClass to a

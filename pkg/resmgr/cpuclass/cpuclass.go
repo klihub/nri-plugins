@@ -246,6 +246,22 @@ func (h *Handler) AssignCPUs(name string, cpus []int) {
 	}
 }
 
+type CompareClassFn = types.CompareClassFn
+
+var HigherFreqClass = types.HigherFreqClass
+
+// UsePoolClassSortClasses sorts a slice of class names using the given class comparison
+// function. It returns the sorted class names and any unknown classes.
+func (h *Handler) UsePoolClass(name string, cpus cpuset.CPUSet, classes []string, cmp CompareClassFn) error {
+	class, err := h.cpufreq.UsePoolClass(name, cpus, classes, cmp)
+	if err == nil {
+		log.Debugf("cpuclass: shared pool %q assigned to class %q", name, class)
+	} else {
+		log.Errorf("failed to assign shared pool %q to any class: %v", name, err)
+	}
+	return err
+}
+
 // Commit flushes pending cpufreq, cpuidle and uncore changes to
 // sysfs. Per-property writes are deduplicated against the writers'
 // lastWritten caches.
