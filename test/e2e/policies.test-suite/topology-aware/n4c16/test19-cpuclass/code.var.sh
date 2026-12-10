@@ -10,7 +10,9 @@ CPU_CLASSES="[
   { name: reserved , minFreq: min  , maxFreq: turbo },
   { name: exclusive, minFreq: turbo, maxFreq: turbo, pctPriority: high, publishExtendedResource: true },
   { name: class1   , minFreq: min  , maxFreq: base },
-  { name: class2   , minFreq: min  , maxFreq: base } ]"
+  { name: class2   , minFreq: min  , maxFreq: base },
+  { name: basebase , minFreq: base , maxFreq: base },
+  { name: baseturbo, minFreq: base , maxFreq: turbo } ]"
 DEFAULT_EXCLUSIVE_CPUCLASS="exclusive"
 SHARED_CPUCLASS="shared"
 RESERVED_CPUCLASS="reserved"
@@ -101,37 +103,130 @@ assert-cpu-clos $cpu1 "CLOS 3"
 assert-cpu-clos $cpu2 "CLOS 3"
 assert-cpu-clos $cpu3 "CLOS 3"
 
+# Shared pool CPU class inferred from Guaranteed QoS class container
+pod=pod2
+ANN0="cpu-class.resource-policy.nri.io/container.${pod}c0: class1" \
+    wait="" CONTCOUNT=1 CPU=2500m create guaranteed
+
+wait-assert-last-log \
+    'shared pool .* assigned to class' \
+    'shared pool .* assigned to class "class1"' \
+    "missing shared pool class assignment"
+
+delete-pods --wait "$pod"
+
+wait-assert-last-log \
+    'shared pool .* assigned to class' \
+    'shared pool .* assigned to class "shared"' \
+    "missing shared pool class assignment"
+
+# Shared pool CPU class inferred from Burstable QoS class container
+pod=pod3
+ANN0="cpu-class.resource-policy.nri.io/container.${pod}c0: class2" \
+    wait="" CONTCOUNT=1 CPU=500m create burstable
+
+wait-assert-last-logged \
+ 'shared pool .* assigned to' \
+ 'shared pool .* assigned to class "class2"' \
+ "missing shared pool class assignment"
+
+delete-pods --wait "$pod"
+
+wait-assert-last-log \
+    'shared pool .* assigned to class' \
+    'shared pool .* assigned to class "shared"' \
+    "missing shared pool class assignment"
+
+# Shared pool CPU class inferred from Burstable QoS class containers,
+# less limiting (higher frequency) class winning. Use 2 pods so we can
+# inspect intermediate state. First container should win, so we should
+# have first annotated class the shared pool class until we remove the
+# first container, at which point the seconds class should become
+# effective.
+pod=pod4
+ANN0="cpu-class.resource-policy.nri.io/container.${pod}c0: baseturbo" \
+    wait="" CONTCOUNT=1 CPUREQ=500m CPULIM=10 create burstable
+
+wait-assert-last-logged \
+    'shared pool "root" assigned to class ' \
+    'shared pool "root" assigned to class "baseturbo"' \
+    "missing shared pool class assignment"
+
+pod=pod5
+ANN0="cpu-class.resource-policy.nri.io/container.${pod}c0: basebase" \
+    wait="" CONTCOUNT=1 CPUREQ=500m CPULIM=10 create burstable
+
+wait-assert-last-logged \
+    'shared pool "root" assigned to class ' \
+    'shared pool "root" assigned to class "baseturbo"' \
+    "missing shared pool class assignment"
+
+delete-pods --wait pod4
+
+wait-assert-last-logged \
+     'shared pool "root" assigned to class ' \
+     'shared pool "root" assigned to class "basebase"' \
+     "missing shared pool class assignment"
+
+delete-pods --wait pod5
+
+wait-assert-last-logged \
+     'shared pool .* assigned to class ' \
+     'shared pool .* assigned to class "shared"' \
+     "missing shared pool class reset assignment"
+
+
+# Same test as before, opposite CPU class annotations, and opposite
+# deletion order. So we should have eventually losing class as first
+# shared pool class, then the winning one, then the losing one again.
+pod=pod6
+ANN0="cpu-class.resource-policy.nri.io/container.${pod}c0: basebase" \
+    wait="" CONTCOUNT=1 CPUREQ=500m CPULIM=10 create burstable
+
+wait-assert-last-logged \
+    'shared pool "root" assigned to class ' \
+    'shared pool "root" assigned to class "basebase"' \
+    "missing shared pool class assignment"
+
+pod=pod7
+ANN0="cpu-class.resource-policy.nri.io/container.${pod}c0: baseturbo" \
+    wait="" CONTCOUNT=1 CPUREQ=500m CPULIM=10 create burstable
+
+wait-assert-last-logged \
+    'shared pool "root" assigned to class ' \
+    'shared pool "root" assigned to class "baseturbo"' \
+    "missing shared pool class assignment"
+
+delete-pods --wait pod7
+
+wait-assert-last-logged \
+     'shared pool "root" assigned to class ' \
+     'shared pool "root" assigned to class "basebase"' \
+     "missing shared pool class assignment"
+
+delete-pods --wait pod6
+
+wait-assert-last-logged \
+     'shared pool "root" assigned to class ' \
+     'shared pool "root" assigned to class "shared"' \
+     "missing shared pool class assignment"
+
 #
 # Non-eligible container to a CPU class assignment
 #
 
-# Burstable Qos Class
+# BestEffort Qos Class
 
-pod=pod2
-ANN0="cpu-class.resource-policy.nri.io/container.${pod}c0: class1" \
-    wait="" CONTCOUNT=1 create burstable
-
-verify-container-error $pod ${pod}c0 "CPU class .* invalid for non-Guaranteed QoS class"
-
-# BestEffort QoS Class
-
-pod=pod3
+pod=pod8
 ANN0="cpu-class.resource-policy.nri.io/container.${pod}c0: class1" \
     wait="" CONTCOUNT=1 create besteffort
 
-verify-container-error $pod ${pod}c0 "CPU class .* invalid for non-Guaranteed QoS class"
-
-# Guaranteed QoS Class Without Exclusive CPU allocation
-
-pod=pod4
-ANN0="cpu-class.resource-policy.nri.io/container.${pod}c0: class1" \
-    wait="" CPU=250m CONTCOUNT=1 create guaranteed
-
-verify-container-error $pod ${pod}c0 "CPU class .* invalid without exclusive CPUs"
+verify-container-error $pod ${pod}c0 "CPU class .* invalid for BestEffort QoS class"
+delete-pods "$pod"
 
 # An undefined CPU class
 
-pod=pod5
+pod=pod9
 ANN0="cpu-class.resource-policy.nri.io/container.${pod}c0: nosuchclass" \
     wait="" CPU=1 CONTCOUNT=1 create guaranteed
 
