@@ -1405,7 +1405,7 @@ e2eish() { # script API
 }
 
 delete-pods() { # script API
-    # Usage: delete-pods [-n NAMESPACE] {--all | POD...}
+    # Usage: delete-pods [-n NAMESPACE] [--wait] {--all | POD...}
     #
     # Delete pods immediately, ignoring pods which do not exist. Delete the
     # pods in NAMESPACE, or in the default namespace if -n is not given.
