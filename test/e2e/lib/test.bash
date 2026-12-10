@@ -1224,6 +1224,17 @@ wait-assert-log-grew() { # script API
         command-error "$msg (pattern: $pattern, expected more than $count lines)"
 }
 
+wait-assert-last-logged() { # script API
+    # Usage: wait-assert-last-logged REGEXP_FILTER1 REGEXP_TARGET [MESSAGE] [TIMEOUT]
+    #
+    # Wait until the last line of the plugin log matching REGEXP_FILTER matches
+    # REGEXP_TARGET, TIMEOUT seconds at most, 5 by default. Fail the test on timeout.
+    local filter=$1 target=$2 msg=${3:-"expected last log line missing"} tmo=${4:-5}
+    retry-until --timeout "$tmo" \
+        'plugin-log-tail; grep -E "$filter" <<< "$COMMAND_OUTPUT" | tail -1 | grep -E -q "$target" ' ||
+        command-error "$msg (filter: $filter, target: $target)"
+}
+
 assert-cpu-clos() { # script API
     # Usage: assert-cpu-clos CPUS CLOS [MESSAGE] [TIMEOUT]
     #
